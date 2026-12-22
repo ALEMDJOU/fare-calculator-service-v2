@@ -5,7 +5,7 @@ Seri
 
 alizers :
 - PointSerializer : Sérialisation/création Points avec enrichissement metadata (quartier, ville)
-- TrajetSerializer : Trajets avec validation, enrichissement Mapbox (congestion, sinuosité)
+- TrajetSerializer : Trajets avec validation, enrichissement MAAS (congestion, sinuosité)
 - ApiKeySerializer : Clés API (lecture seule pour sécurité)
 - EstimateInputSerializer : Validation inputs estimation (coords ou noms, avec fallbacks)
 - PredictionOutputSerializer : DTO non-persistant pour réponses estimation (statut, prix, message)
@@ -14,7 +14,7 @@ Gestion fallbacks :
 - Coords manquantes -> conversion nom via Nominatim
 - Météo null -> OpenMeteo API
 - Heure null -> datetime.now() -> tranche
-- Type zone null -> déduit classes routes Mapbox
+- Type zone null -> déduit classes routes MAAS
 """
 
 from rest_framework import serializers
@@ -28,7 +28,7 @@ from .models import (
     OffreAbonnement, Abonnement, ServiceMarketplace, ContactInfo, TarifStandard
 )
 from .utils import (
-    mapbox_client,
+    maas_client,
     nominatim_client,
     openmeteo_client,
     haversine_distance,
@@ -44,7 +44,7 @@ class PointSerializer(serializers.ModelSerializer):
     
     Workflow création :
         1. User fournit coords (obligatoires) + optionnellement label
-        2. Si label manque, reverse-geocode via Nominatim ou Mapbox pour obtenir POI/quartier
+        2. Si label manque, reverse-geocode via Nominatim ou MAAS pour obtenir POI/quartier
         3. Enrichir avec ville, quartier, arrondissement (via reverse geocoding)
         4. Sauvegarder Point complet
         
@@ -120,27 +120,27 @@ class PointSerializer(serializers.ModelSerializer):
 
 class TrajetSerializer(serializers.ModelSerializer):
     """
-    Serializer pour Trajet avec validation, enrichissement Mapbox, et fallbacks.
+    Serializer pour Trajet avec validation, enrichissement MAAS, et fallbacks.
     
     Workflow création complexe :
         1. Valider inputs (points départ/arrivée, prix obligatoires)
         2. Appliquer fallbacks variables optionnelles :
             - Heure null -> datetime.now() -> tranche (matin/après-midi/soir/nuit)
             - Météo null -> OpenMeteo API sur coords départ (ou moyenne départ/arrivée)
-            - Type zone null -> déduit après appel Mapbox (classes routes dominante)
-        3. Appeler Mapbox Directions API (driving-traffic, annotations complètes)
-        4. Parser JSON Mapbox pour extraire :
+            - Type zone null -> déduit après appel MAAS (classes routes dominante)
+        3. Appeler MAAS /routing/route (driving-traffic, annotations complètes)
+        4. Parser JSON MAAS pour extraire :
             - Distance, durée (validation cohérence avec input si fourni)
             - Congestion moyenne (via extract_congestion_moyen)
-            - Sinuosité (via calculate_sinuosite_from_mapbox_data du modèle)
+            - Sinuosité (via calculate_sinuosite_from_maas_data du modèle)
             - Classe route dominante, nb virages, force virages
-        5. Gérer données Mapbox manquantes (fallbacks : congestion=50 urbain, sinuosité=1.0)
+        5. Gérer données MAAS manquantes (fallbacks : congestion=50 urbain, sinuosité=1.0)
         6. Sauvegarder Trajet enrichi
         
     Validation :
         - Prix > 0
         - Points départ != arrivée (vérifier coords différentes)
-        - Si distance fournie par user, valider cohérence avec Mapbox (tolérance ±20%)
+        - Si distance fournie par user, valider cohérence avec MAAS (tolérance ±20%)
         
     Exemples JSON input :
         {
@@ -172,7 +172,7 @@ class TrajetSerializer(serializers.ModelSerializer):
             "meteo": 1,
             "type_zone": 0,
             "congestion_user": 5,
-            "congestion_moyen": 42.3,  # Enrichi Mapbox
+            "congestion_moyen": 42.3,  # Enrichi MAAS
             "sinuosite_indice": 2.48,
             "route_classe_dominante": "primary",
             "nb_virages": 7,
@@ -247,11 +247,11 @@ class TrajetSerializer(serializers.ModelSerializer):
     
     def create(self, validated_data):
         """
-        Crée Trajet avec enrichissement Mapbox complet.
+        Crée Trajet avec enrichissement MAAS complet.
         
         Étapes :
             1. Créer/récupérer Points départ/arrivée
-            2. Appeler Mapbox Directions API
+            2. Appeler MAAS /routing/route
             3. Parser réponse, extraire données enrichies
             4. Appliquer fallbacks si manques
             5. Créer Trajet avec tous champs
@@ -277,37 +277,37 @@ class TrajetSerializer(serializers.ModelSerializer):
         if created_arrivee:
             logger.info(f"Point arrivée créé : {point_arrivee.label}")
         
-        # Appeler Mapbox Directions API
+        # Appeler MAAS /routing/route
         coords = [
             [point_depart.coords_longitude, point_depart.coords_latitude],  # [lon, lat]
             [point_arrivee.coords_longitude, point_arrivee.coords_latitude]
         ]
         
-        logger.info(f"Appel Mapbox Directions : {point_depart.label} -> {point_arrivee.label}")
-        mapbox_data = mapbox_client.get_directions(
+        logger.info(f"Appel MAAS /routing/route : {point_depart.label} -> {point_arrivee.label}")
+        maas_data = maas_client.get_directions(
             coordinates=coords,
             profile='driving-traffic',
             annotations=['congestion', 'maxspeed', 'duration', 'distance'],
             steps=True
         )
         
-        # Parser réponse Mapbox et enrichir
-        if mapbox_data and mapbox_data.get('code') == 'Ok':
-            route = mapbox_data['routes'][0]
+        # Parser réponse MAAS et enrichir
+        if maas_data and maas_data.get('code') == 'Ok':
+            route = maas_data['routes'][0]
             
             # Distance et durée
             validated_data['distance'] = route['distance']
             validated_data['duree_estimee'] = route['duration']
             
             # Congestion moyenne
-            congestion = mapbox_client.extract_congestion_moyen(mapbox_data)
+            congestion = maas_client.extract_congestion_moyen(maas_data)
             if congestion is not None:
                 validated_data['congestion_moyen'] = congestion
-                logger.info(f"Congestion moyenne Mapbox : {congestion:.1f}")
+                logger.info(f"Congestion moyenne MAAS : {congestion:.1f}")
             else:
                 # Fallback : urbain=50, sinon 30
                 validated_data['congestion_moyen'] = 50.0 if validated_data.get('type_zone') == 0 else 30.0
-                logger.warning("Congestion Mapbox 'unknown', fallback appliqué")
+                logger.warning("Congestion MAAS 'unknown', fallback appliqué")
             
             # Calcul sinuosité (méthodes dans calculations.py)
             from .utils.calculations import calculer_sinuosite_base, calculer_virages_par_km, calculer_force_virages
@@ -355,7 +355,7 @@ class TrajetSerializer(serializers.ModelSerializer):
                     logger.info(f"Sinuosité via méthode base : {validated_data['sinuosite_indice']}")
             
             # Classe route dominante
-            classe = mapbox_client.extract_route_classe_dominante(mapbox_data)
+            classe = maas_client.extract_route_classe_dominante(maas_data)
             if classe:
                 validated_data['route_classe_dominante'] = classe
                 logger.info(f"Classe route dominante : {classe}")
@@ -370,7 +370,7 @@ class TrajetSerializer(serializers.ModelSerializer):
                         validated_data['type_zone'] = 2  # Rurale
                     logger.info(f"Type zone déduit : {validated_data['type_zone']}")
         else:
-            error_msg = "Impossible de calculer la distance via Mapbox (NoRoute ou erreur API)"
+            error_msg = "Impossible de calculer la distance via MAAS (NoRoute ou erreur API)"
             logger.error(error_msg)
             raise serializers.ValidationError(error_msg)
         
@@ -467,7 +467,7 @@ class EstimateInputSerializer(serializers.Serializer):
         min_value=0, max_value=2,
         required=False,
         allow_null=True,
-        help_text="Type zone 0-2. Si null, déduit routes Mapbox."
+        help_text="Type zone 0-2. Si null, déduit routes MAAS."
     )
     congestion_user = serializers.IntegerField(
         min_value=1, max_value=10,
@@ -649,7 +649,7 @@ class PredictionOutputSerializer(serializers.Serializer):
     distance = serializers.FloatField(
         allow_null=True,
         required=False,
-        help_text="Distance du trajet en mètres (via Mapbox ou Haversine)."
+        help_text="Distance du trajet en mètres (via MAAS ou Haversine)."
     )
     duree = serializers.FloatField(
         allow_null=True,

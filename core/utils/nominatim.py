@@ -3,7 +3,7 @@ Client pour intégration Nominatim (OpenStreetMap Geocoding) - alternative gratu
 
 Utilisé pour :
 - Conversion nom/adresse -> coordonnées (si user entre "Carrefour Ekounou" sans coords)
-- Fallback si Mapbox Search indisponible ou quota dépassé
+- Fallback si MAAS /places/search indisponible ou quota dépassé
 - Validation coords (reverse geocoding pour vérifier si coords sont au Cameroun)
 
 Configuration requise dans settings.py :
@@ -112,7 +112,7 @@ class NominatimClient:
             
         Limitations :
             - Couverture Cameroun variable (centre Yaoundé OK, rural limité)
-            - Pas de POI détaillés comme Mapbox (fallback sur quartiers)
+            - Pas de POI détaillés comme MAAS (fallback sur quartiers)
             - Si résultats vides, suggérer user de renseigner coords manuellement
         """
         # Vérifier cache
@@ -187,7 +187,7 @@ class NominatimClient:
         Utilisation :
             - Enrichir Points avec metadata administratives (quartier, ville, arrondissement)
             - Valider si coords appartiennent bien au Cameroun (vérifier country_code)
-            - Fallback si Mapbox Geocoding indisponible
+            - Fallback si MAAS /geocode indisponible
         """
         # Vérifier cache
         cache_key = f"nominatim:reverse:{lat:.6f},{lon:.6f}"

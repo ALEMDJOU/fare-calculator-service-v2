@@ -13,7 +13,7 @@
 [![Redis](https://img.shields.io/badge/Redis-5-DC382D?style=for-the-badge&logo=redis&logoColor=white)](https://redis.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14+-336791?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://www.docker.com/)
-[![Mapbox](https://img.shields.io/badge/Mapbox-API-000000?style=for-the-badge&logo=mapbox&logoColor=white)](https://www.mapbox.com/)
+[![MAAS-Yowyob](https://img.shields.io/badge/Carte-MAAS--Yowyob-f39908?style=for-the-badge)](https://map.yowyob.com/)
 
 [**Vue d’ensemble**](#vue-densemble) • [**Installation**](#installation) • [**API Docs**](API_DOC.md) • [**Documentation**](#documentation-complète) • [**Guide ML**](#guide-dimplémentation-ml)
 
@@ -25,9 +25,9 @@
 
 API REST complète pour **estimer intelligemment les prix de courses de taxi** au Cameroun (focus Yaoundé). Utilise une approche hybride combinant :
 
-- **Matching par Similarité** : Recherche de trajets similaires avec isochrones Mapbox (2D hierarchy: périmètres × variables)
+- **Matching par Similarité** : Recherche de trajets similaires avec isochrones MAAS (2D hierarchy: périmètres × variables)
 - ** Machine Learning** : Classification multiclasse (18 tranches de prix fixes) avec features géospatiales
-- **Géolocalisation Avancée** : Intégration Mapbox (Directions, Matrix, Isochrone) + Nominatim + OpenMeteo
+- **Géolocalisation Avancée** : Intégration MAAS-Yowyob (/routing/route, /routing/matrix, /routing/isochrone) + Nominatim + OpenMeteo
 - **Données Communautaires** : Base de données enrichie par les utilisateurs réels
 
 ### Caractéristiques Principales
@@ -47,7 +47,7 @@ API REST complète pour **estimer intelligemment les prix de courses de taxi** a
 | **Backend** | Django 5.2.1, Django REST Framework 3.16.0 |
 | **Python** | Python 3.11+ |
 | **Géospatial** | Shapely 2.0.6 (isochrones), Geopy 2.4.1 |
-| **APIs Externes** | Mapbox API, Nominatim OSM, OpenMeteo |
+| **APIs Externes** | API MAAS-Yowyob, Nominatim OSM, OpenMeteo |
 | **Async Tasks** | Celery 5.4.0, Redis 5.0.7 |
 | **ML (À implémenter)** | scikit-learn, XGBoost (classification 18 classes) |
 | **Base de Données** | PostgreSQL / SQLite (dev) |
@@ -63,7 +63,7 @@ API REST complète pour **estimer intelligemment les prix de courses de taxi** a
 - pip 23.0+
 - Virtualenv (recommandé)
 - Redis (pour Celery)
-- Token Mapbox API ([gratuit 50k req/mois](https://account.mapbox.com/))
+- Jeton MAAS-Yowyob (https://map.yowyob.com/maas-api/v1)
 
 ### Configuration Rapide
 
@@ -81,7 +81,7 @@ pip install -r requirements.txt
 
 # 4. Configurer variables d'environnement
 cp .env.example .env
-# Éditer .env avec votre MAPBOX_ACCESS_TOKEN
+# Éditer .env avec votre MAAS_ACCESS_TOKEN
 
 # 5. Migrations base de données
 python manage.py migrate
@@ -469,10 +469,10 @@ La réponse varie selon le **type de match** trouvé :
 }
 ```
 
-**500 Internal Server Error - Mapbox indisponible**
+**500 Internal Server Error - MAAS-Yowyob indisponible**
 ```json
 {
-    "error": "Impossible de calculer la distance via Mapbox (NoRoute ou erreur API)"
+    "error": "Impossible de calculer la distance via MAAS-Yowyob (NoRoute ou erreur API)"
 }
 ```
 
@@ -578,15 +578,15 @@ Content-Type: application/json
 | `point_arrivee.*` | String | Idem pour arrivée | Idem |
 | `heure` | String | Tranche horaire | Détectée via `datetime.now()` |
 | `meteo` | Integer | Code météo 0-3 | Appelé OpenMeteo API |
-| `type_zone` | Integer | Type zone 0-2 | Déduit via classes routes Mapbox |
+| `type_zone` | Integer | Type zone 0-2 | Déduit via classes de route (non fournies par MAAS : repli) |
 | `congestion_user` | Integer | Embouteillages 1-10 | null (optionnel user) |
 
 **Enrichissements automatiques (calculés par API)** :
-- `distance` : Calculée via **Mapbox Directions API** (distance routière réelle en mètres)
+- `distance` : Calculée via **MAAS /routing/route** (distance routière réelle en mètres)
 - `duree_estimee` : Durée trajet avec trafic (secondes)
-- `congestion_moyen` : Moyenne congestion Mapbox (0-100) ou fallback 50.0 si "unknown"
+- `congestion_moyen` : Congestion (0-100) : MAAS ne la fournit pas, valeur de repli 50.0
 - `sinuosite_indice` : Indice sinuosité route (1.0=droite, >1.5=sinueux) calculé via 3 méthodes hiérarchiques
-- `nb_virages` : Nombre de virages comptabilisés (maneuvers Mapbox)
+- `nb_virages` : Nombre de virages comptabilisés (manœuvres MAAS)
 - `force_virages` : Somme angles virages / distance (°/km)
 - `route_classe_dominante` : Classe route principale (`"primary"`, `"secondary"`, etc.)
 
@@ -648,10 +648,10 @@ Content-Type: application/json
 }
 ```
 
-**500 Internal Server Error - Mapbox échec**
+**500 Internal Server Error - MAAS-Yowyob échec**
 ```json
 {
-    "error": "Impossible de calculer la distance via Mapbox (NoRoute ou erreur API)"
+    "error": "Impossible de calculer la distance via MAAS-Yowyob (NoRoute ou erreur API)"
 }
 ```
 
@@ -971,7 +971,7 @@ GET /api/health/
     },
     "errors": [
         "Database connection failed",
-        "Mapbox API timeout"
+        "API MAAS-Yowyob timeout"
     ]
 }
 ```
@@ -1039,18 +1039,18 @@ GET /api/health/
 | `id` | Integer | ID unique trajet |
 | `point_depart` | Object | Point départ (nested, voir Point) |
 | `point_arrivee` | Object | Point arrivée (nested) |
-| `distance` | Float | Distance routière en mètres (Mapbox) |
+| `distance` | Float | Distance routière en mètres (MAAS-Yowyob) |
 | `prix` | Float | Prix payé en CFA |
 | `heure` | String/null | Tranche horaire : `"matin"`, `"apres-midi"`, `"soir"`, `"nuit"` |
 | `meteo` | Integer/null | Code météo : `0` (soleil), `1` (pluie légère), `2` (pluie forte), `3` (orage) |
 | `type_zone` | Integer/null | Type zone : `0` (urbaine), `1` (mixte), `2` (rurale) |
 | `congestion_user` | Integer/null | Embouteillages ressentis (1-10 scale) |
-| `congestion_moyen` | Float/null | Congestion moyenne Mapbox (0-100) |
+| `congestion_moyen` | Float/null | Congestion moyenne MAAS-Yowyob (0-100) |
 | `sinuosite_indice` | Float/null | Indice sinuosité route (≥1.0) |
 | `route_classe_dominante` | String/null | Classe route principale : `"motorway"`, `"primary"`, `"secondary"`, `"tertiary"`, etc. |
 | `nb_virages` | Integer/null | Nombre de virages comptabilisés |
 | `force_virages` | Float/null | Force virages (°/km) |
-| `duree_estimee` | Float/null | Durée trajet en secondes (Mapbox avec trafic) |
+| `duree_estimee` | Float/null | Durée trajet en secondes (MAAS-Yowyob avec trafic) |
 | `date_ajout` | DateTime | Date création ISO 8601 |
 | `updated_at` | DateTime | Date modification |
 
@@ -1065,7 +1065,7 @@ GET /api/health/
 | **400** | ❌ Requête invalide | Paramètres manquants/invalides |
 | **401** | ❌ Non authentifié | Clé API manquante ou invalide |
 | **404** | ❌ Non trouvé | Trajet ID inexistant |
-| **500** | ❌ Erreur serveur | Mapbox indisponible, erreur BD |
+| **500** | ❌ Erreur serveur | MAAS-Yowyob indisponible, erreur BD |
 | **503** | ❌ Service indisponible | Health check échec |
 
 ---
@@ -1206,12 +1206,12 @@ curl http://localhost:8000/api/health/
 |--------|--------|-------------|
 | **Rate limit** | 100 req/min | Maximum requêtes par minute par clé API |
 | **Pagination** | 20 résultats | Pagination par défaut (max 100) |
-| **Timeout** | 30 secondes | Timeout requêtes externes (Mapbox, Nominatim) |
-| **Coords max** | 25 points | Mapbox Matrix API (limitation gratuite) |
+| **Timeout** | 30 secondes | Timeout requêtes externes (MAAS-Yowyob, Nominatim) |
+| **Coords max** | 25 points | MAAS /routing/matrix (limitation gratuite) |
 
 ### Quotas APIs externes
 
-**Mapbox (Gratuit)** :
+**MAAS-Yowyob (Gratuit)** :
 - Directions : 100 000 req/mois
 - Matrix : 100 000 req/mois
 - Isochrone : 100 000 req/mois
@@ -1226,7 +1226,7 @@ curl http://localhost:8000/api/health/
 ### Optimisations implémentées
 
 ✅ **Caching agressif** :
-- Mapbox : 1h TTL (trafic dynamique)
+- MAAS-Yowyob : 1h TTL (trafic dynamique)
 - Nominatim : 24h TTL (adresses stables)
 - OpenMeteo : 15 min TTL (météo)
 - Isochrones : 24h TTL (topologie stable)
@@ -1235,7 +1235,7 @@ curl http://localhost:8000/api/health/
 - Matrix API utilisée pour trajets similaires (1 req au lieu de N)
 
 ✅ **Fallbacks** :
-- Si Mapbox échoue -> cercles Haversine
+- Si MAAS-Yowyob échoue -> cercles Haversine
 - Si Nominatim échoue -> labels génériques
 
 ---
@@ -1243,7 +1243,7 @@ curl http://localhost:8000/api/health/
 ## Support & Ressources
 
 **Contact** : donfackarthur750@gmail.com 
-**Documentation Mapbox** : https://docs.mapbox.com/api/  
+**Documentation MAAS-Yowyob** : https://docs.mapbox.com/api/  
 **Documentation OpenMeteo** : https://open-meteo.com/en/docs  
 **Documentation Nominatim** : https://nominatim.org/release-docs/latest/  
 
@@ -1317,7 +1317,7 @@ PRIX_CLASSES_CFA = [
    └─ Entraîne modèle ML sur données BD accumulées
 ```
 
-**Concept clé** : `check_similar_match()` gère TOUS les niveaux de similarité (étroit, élargi, variables différentes) en un seul flux progressif. C'est une recherche intelligente avec **périmètres isochrones Mapbox** (temporels, basés sur trafic) et **fallback cercles Haversine** si Mapbox échoue.
+**Concept clé** : `check_similar_match()` gère TOUS les niveaux de similarité (étroit, élargi, variables différentes) en un seul flux progressif. C'est une recherche intelligente avec **périmètres isochrones MAAS** (temporels, basés sur trafic) et **fallback cercles Haversine** si MAAS-Yowyob échoue.
 
 ---
 
@@ -1342,13 +1342,13 @@ def check_similar_match(
 
 #### Logique Hiérarchique Complète (3 Niveaux)
 
-Cette fonction implémente **LE CŒUR DU SYSTÈME** décrit dans `doc/DETAILS SUR MAPBOX DANS LE PROJET.MD`. Elle cherche des trajets similaires en élargissant progressivement les critères :
+Cette fonction implémente **LE CŒUR DU SYSTÈME** décrit dans `doc/DETAILS SUR MAAS DANS LE PROJET.MD`. Elle cherche des trajets similaires en élargissant progressivement les critères :
 
 ---
 
 #### **NIVEAU 1 : PÉRIMÈTRE ÉTROIT** (isochrone 2min / cercle 50m fallback)
 
-**Concept** : Trouver trajets BD où les points de départ/arrivée sont accessibles en **2 minutes de trajet** (ou **50m en ligne droite** si Mapbox échoue) depuis les points demandés, ET avec heure/météo **EXACTES**.
+**Concept** : Trouver trajets BD où les points de départ/arrivée sont accessibles en **2 minutes de trajet** (ou **50m en ligne droite** si MAAS-Yowyob échoue) depuis les points demandés, ET avec heure/météo **EXACTES**.
 
 **Étape 1.1 : Filtrage Grossier par Quartiers**
 
@@ -1388,7 +1388,7 @@ if trajets_candidats.count() < 2:
     pass
 ```
 
-**Étape 1.2 : Génération Isochrones Mapbox 2 Minutes**
+**Étape 1.2 : Génération Isochrones MAAS-Yowyob 2 Minutes**
 
 Générer zones accessibles en 2 minutes (périmètre ÉTROIT) :
 
@@ -1408,8 +1408,8 @@ try:
     polygon_depart_etroit = shape(isochrone_depart_etroit['features'][0]['geometry'])
     
 except Exception as e:
-    # Fallback cercles Haversine si Mapbox échoue (routes manquantes Cameroun)
-    logger.warning(f"Isochrone Mapbox 2min échoué pour départ {depart_coords}: {e}")
+    # Fallback cercles Haversine si MAAS-Yowyob échoue (routes manquantes Cameroun)
+    logger.warning(f"Isochrone MAAS-Yowyob 2min échoué pour départ {depart_coords}: {e}")
     polygon_depart_etroit = None  # Utiliser cercles Haversine ci-dessous
 
 # Répéter pour arrivée
@@ -1421,7 +1421,7 @@ try:
     )
     polygon_arrivee_etroit = shape(isochrone_arrivee_etroit['features'][0]['geometry'])
 except Exception as e:
-    logger.warning(f"Isochrone Mapbox 2min échoué pour arrivée {arrivee_coords}: {e}")
+    logger.warning(f"Isochrone MAAS-Yowyob 2min échoué pour arrivée {arrivee_coords}: {e}")
     polygon_arrivee_etroit = None
 ```
 
@@ -1438,7 +1438,7 @@ for trajet in trajets_candidats:
     
     # Vérifier départ : Isochrone OU cercle 50m
     if polygon_depart_etroit is not None:
-        # Méthode 1 : Isochrone Mapbox (préférée)
+        # Méthode 1 : Isochrone MAAS-Yowyob (préférée)
         shapely_pt_depart = ShapelyPoint(pt_depart_bd[1], pt_depart_bd[0])  # (lon, lat) pour Shapely
         depart_match = polygon_depart_etroit.contains(shapely_pt_depart)
     else:
@@ -1564,7 +1564,7 @@ for trajet in trajets_candidats:
 if trajets_niveau2:
     # MATCH ÉLARGI TROUVÉ -> Calculer ajustements prix
     
-    # Calculer distances extra via Mapbox Matrix API
+    # Calculer distances extra via MAAS /routing/matrix
     coords_depart_candidats = [depart_coords] + [
         (t.point_depart.coords_latitude, t.point_depart.coords_longitude) 
         for t in trajets_niveau2
@@ -1773,7 +1773,7 @@ Convertir les isochrones en polygones et filtrer la BD :
 from shapely.geometry import shape, Point as ShapelyPoint
 from django.contrib.gis.geos import GEOSGeometry
 
-# Convertir GeoJSON Mapbox en polygones Shapely
+# Convertir GeoJSON MAAS-Yowyob en polygones Shapely
 polygon_depart = shape(isochrone_depart['features'][0]['geometry'])
 polygon_arrivee = shape(isochrone_arrivee['features'][0]['geometry'])
 
@@ -2203,7 +2203,7 @@ def predict_prix_ml(distance, heure, meteo, type_zone, congestion_moyen, sinuosi
         heure (str|None): Tranche horaire
         meteo (int|None): Code météo 0-3
         type_zone (int|None): Type zone 0-2
-        congestion_moyen (float): Congestion Mapbox 0-100
+        congestion_moyen (float): Congestion MAAS-Yowyob 0-100
         sinuosite (float): Indice sinuosité ≥1.0
         nb_virages (int): Nombre virages
     
@@ -2783,7 +2783,7 @@ python manage.py test core.tests.MLFunctionsTestCase
 
 | Fonction | Priorité | Complexité | Temps estimé | Dépendances |
 |----------|----------|------------|--------------|-------------|
-| `check_similar_match()` | 🔴 Haute | ⭐⭐⭐ Moyenne | 4-6h | Mapbox Isochrone/Matrix, Shapely |
+| `check_similar_match()` | 🔴 Haute | ⭐⭐⭐ Moyenne | 4-6h | MAAS-Yowyob Isochrone/Matrix, Shapely |
 | `fallback_inconnu()` | 🔴 Haute | ⭐⭐ Facile | 2-3h | `predict_prix_ml()` |
 | `predict_prix_ml()` | 🟡 Moyenne | ⭐⭐⭐ Moyenne | 3-4h | Modèle entraîné |
 | `train_ml_model()` | 🟡 Moyenne | ⭐⭐⭐⭐ Difficile | 5-8h | Scikit-learn, Pandas |

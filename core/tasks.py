@@ -167,10 +167,10 @@ def update_popular_isochrones() -> Dict[str, any]:
             - Query Points utilisés dans plus de X trajets (ex. X=10)
             - Point.objects.annotate(nb_trajets=Count('trajets_depart') + Count('trajets_arrivee')).filter(nb_trajets__gte=10)
         2. Pour chaque POI populaire :
-            a. Appeler Mapbox Isochrone API (contours 2min et 5min)
+            a. Appeler MAAS /routing/isochrone (contours 2min et 5min)
             b. Stocker GeoJSON polygones en cache Redis (clé : f'isochrone:{point.id}:2min')
             c. TTL cache : 7 jours (isochrones changent peu)
-        3. Logger nombre POI traités, échecs Mapbox éventuels
+        3. Logger nombre POI traités, échecs MAAS éventuels
         4. Return stats {'nb_poi': int, 'nb_success': int, 'nb_failed': int}
         
     Args:
@@ -191,7 +191,7 @@ def update_popular_isochrones() -> Dict[str, any]:
         }
     """
     # TODO : Équipe implémente pré-génération isochrones
-    # TODO : Query POI populaires, appeler Mapbox Isochrone, cacher Redis
+    # TODO : Query POI populaires, appeler MAAS Isochrone, cacher Redis
     
     logger.info("Mise à jour isochrones POI populaires (TODO équipe : implémenter)...")
     
@@ -215,7 +215,7 @@ def cleanup_old_cache() -> Dict[str, any]:
     
     Workflow :
         1. Connecter à Redis via Django cache
-        2. Scanner clés avec patterns (ex. 'mapbox:*', 'nominatim:*')
+        2. Scanner clés avec patterns (ex. 'maas:*', 'nominatim:*')
         3. Supprimer clés > 7 jours sans accès
         4. Logger stats nettoyage
         

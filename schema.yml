@@ -233,7 +233,7 @@ paths:
             - Django répond
             - BD accessible
             - Redis/Celery connecté
-            - APIs externes (Mapbox, Nominatim, OpenMeteo) accessibles (optionnel)
+            - APIs externes (MAAS-Yowyob, Nominatim, OpenMeteo) accessibles (optionnel)
 
         Retourne :
             {
@@ -327,7 +327,7 @@ paths:
             GET /api/points/?quartier=Ekounou : Filtrage par quartier
             GET /api/points/?ville=Yaoundé : Filtrage par ville
 
-        Utilisé principalement admin/debug. Frontend utilise Search API Mapbox pour auto-complétion.
+        Utilisé principalement admin/debug. Frontend utilise Search API MAAS-Yowyob pour auto-complétion.
       parameters:
       - in: query
         name: arrondissement
@@ -368,7 +368,7 @@ paths:
             GET /api/points/?quartier=Ekounou : Filtrage par quartier
             GET /api/points/?ville=Yaoundé : Filtrage par ville
 
-        Utilisé principalement admin/debug. Frontend utilise Search API Mapbox pour auto-complétion.
+        Utilisé principalement admin/debug. Frontend utilise Search API MAAS-Yowyob pour auto-complétion.
       parameters:
       - in: path
         name: id
@@ -1135,7 +1135,7 @@ components:
           maximum: 2
           minimum: 0
           nullable: true
-          description: Type zone 0-2. Si null, déduit routes Mapbox.
+          description: Type zone 0-2. Si null, déduit routes MAAS-Yowyob.
         congestion_user:
           type: integer
           maximum: 10
@@ -1348,7 +1348,7 @@ components:
 
         Workflow création :
             1. User fournit coords (obligatoires) + optionnellement label
-            2. Si label manque, reverse-geocode via Nominatim ou Mapbox pour obtenir POI/quartier
+            2. Si label manque, reverse-geocode via Nominatim ou MAAS-Yowyob pour obtenir POI/quartier
             3. Enrichir avec ville, quartier, arrondissement (via reverse geocoding)
             4. Sauvegarder Point complet
 
@@ -1399,7 +1399,7 @@ components:
           type: string
           title: Nom du POI
           description: Nom du point d'intérêt connu des taxis (ex. 'Carrefour Ekounou').
-            Obtenu via Mapbox Search API.
+            Obtenu via MAAS-Yowyob Search API.
           maxLength: 255
         ville:
           type: string
@@ -1410,13 +1410,13 @@ components:
           type: string
           nullable: true
           description: Quartier/sous-quartier (ex. 'Ngoa-Ekelle'). CRITIQUE pour filtrage
-            similarité avant calculs Mapbox.
+            similarité avant calculs MAAS-Yowyob.
           maxLength: 100
         arrondissement:
           type: string
           nullable: true
           title: Arrondissement/Commune
-          description: Commune (ex. 'Yaoundé II'). Extrait de 'context' Mapbox Geocoding.
+          description: Commune (ex. 'Yaoundé II'). Extrait de 'context' MAAS-Yowyob Geocoding.
           maxLength: 100
         departement:
           type: string
@@ -1477,7 +1477,7 @@ components:
           type: number
           format: double
           nullable: true
-          description: Distance du trajet en mètres (via Mapbox ou Haversine).
+          description: Distance du trajet en mètres (via MAAS-Yowyob ou Haversine).
         duree:
           type: number
           format: double
@@ -1749,27 +1749,27 @@ components:
     Trajet:
       type: object
       description: |-
-        Serializer pour Trajet avec validation, enrichissement Mapbox, et fallbacks.
+        Serializer pour Trajet avec validation, enrichissement MAAS-Yowyob, et fallbacks.
 
         Workflow création complexe :
             1. Valider inputs (points départ/arrivée, prix obligatoires)
             2. Appliquer fallbacks variables optionnelles :
                 - Heure null -> datetime.now() -> tranche (matin/après-midi/soir/nuit)
                 - Météo null -> OpenMeteo API sur coords départ (ou moyenne départ/arrivée)
-                - Type zone null -> déduit après appel Mapbox (classes routes dominante)
-            3. Appeler Mapbox Directions API (driving-traffic, annotations complètes)
-            4. Parser JSON Mapbox pour extraire :
+                - Type zone null -> déduit après appel MAAS-Yowyob (classes routes dominante)
+            3. Appeler MAAS /routing/route (driving-traffic, annotations complètes)
+            4. Parser JSON MAAS-Yowyob pour extraire :
                 - Distance, durée (validation cohérence avec input si fourni)
                 - Congestion moyenne (via extract_congestion_moyen)
                 - Sinuosité (via calculate_sinuosite_from_mapbox_data du modèle)
                 - Classe route dominante, nb virages, force virages
-            5. Gérer données Mapbox manquantes (fallbacks : congestion=50 urbain, sinuosité=1.0)
+            5. Gérer données MAAS-Yowyob manquantes (fallbacks : congestion=50 urbain, sinuosité=1.0)
             6. Sauvegarder Trajet enrichi
 
         Validation :
             - Prix > 0
             - Points départ != arrivée (vérifier coords différentes)
-            - Si distance fournie par user, valider cohérence avec Mapbox (tolérance ±20%)
+            - Si distance fournie par user, valider cohérence avec MAAS-Yowyob (tolérance ±20%)
 
         Exemples JSON input :
             {
@@ -1801,7 +1801,7 @@ components:
                 "meteo": 1,
                 "type_zone": 0,
                 "congestion_user": 5,
-                "congestion_moyen": 42.3,  # Enrichi Mapbox
+                "congestion_moyen": 42.3,  # Enrichi MAAS-Yowyob
                 "sinuosite_indice": 2.48,
                 "route_classe_dominante": "primary",
                 "nb_virages": 7,
@@ -1822,7 +1822,7 @@ components:
           format: double
           readOnly: true
           title: Distance (mètres)
-          description: Distance routière via Mapbox Directions API (driving-traffic).
+          description: Distance routière via MAAS /routing/route (driving-traffic).
             Inclut détours réels.
         prix:
           type: number
@@ -1860,7 +1860,7 @@ components:
           nullable: true
           title: Type de zone
           description: 0=Urbaine, 1=Mixte, 2=Rurale. Si null, déduire via classes
-            routes Mapbox (primary=urbaine).
+            routes MAAS-Yowyob (primary=urbaine).
         congestion_user:
           type: integer
           maximum: 10
@@ -1868,7 +1868,7 @@ components:
           nullable: true
           title: Congestion utilisateur (1-10)
           description: Niveau embouteillages selon user (1=fluide, 10=bloqué). Complète
-            Mapbox pour zones non couvertes.
+            MAAS-Yowyob pour zones non couvertes.
         qualite_trajet:
           type: integer
           maximum: 10
@@ -1882,8 +1882,8 @@ components:
           format: double
           readOnly: true
           nullable: true
-          title: Congestion Mapbox (0-100)
-          description: Moyenne congestion segments Mapbox. Null si 'unknown' pour
+          title: Congestion MAAS-Yowyob (0-100)
+          description: Moyenne congestion segments MAAS-Yowyob. Null si 'unknown' pour
             tous segments (fréquent Cameroun).
         sinuosite_indice:
           type: number
@@ -1898,14 +1898,14 @@ components:
           readOnly: true
           nullable: true
           title: Classe route dominante
-          description: '''primary'', ''secondary'', ''tertiary'', etc. via Mapbox
+          description: '''primary'', ''secondary'', ''tertiary'', etc. via MAAS-Yowyob
             Streets v8. Null si indisponible.'
         nb_virages:
           type: integer
           readOnly: true
           nullable: true
           title: Nombre de virages
-          description: Nombre maneuvers type 'turn'/'rotary' dans itinéraire Mapbox.
+          description: Nombre maneuvers type 'turn'/'rotary' dans itinéraire MAAS-Yowyob.
         force_virages:
           type: number
           format: double
@@ -1920,7 +1920,7 @@ components:
           readOnly: true
           nullable: true
           title: Durée estimée (secondes)
-          description: Durée via Mapbox avec trafic. Pour info uniquement.
+          description: Durée via MAAS-Yowyob avec trafic. Pour info uniquement.
         date_ajout:
           type: string
           format: date-time

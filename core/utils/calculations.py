@@ -3,7 +3,7 @@ Module de calculs géographiques et mathématiques pour le projet.
 
 Fonctions pour :
 - Calculs distances Haversine (ligne droite géodésique)
-- Calculs sinuosité/virages à partir de données Mapbox
+- Calculs sinuosité/virages à partir de données MAAS
 - Conversions coordonnées/unités
 - Détections tranches horaires
 
@@ -22,7 +22,7 @@ def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> fl
     La formule Haversine donne la distance du grand cercle entre deux points sur une sphère
     (Terre approximée comme sphère, rayon ~6371 km). Utilisée pour :
     - Calcul sinuosité base (distance_route / distance_haversine)
-    - Filtrage similarité (si isochrones Mapbox indisponibles, fallback cercles rayons fixes)
+    - Filtrage similarité (si isochrones MAAS indisponibles, fallback cercles rayons fixes)
     - Validation cohérence coords (si haversine > 100km pour trajet urbain, probable erreur saisie)
     
     Args:
@@ -32,11 +32,11 @@ def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> fl
         lon2 (float): Longitude point 2
         
     Returns:
-        float: Distance en mètres (conversion km -> m pour cohérence avec distances Mapbox)
+        float: Distance en mètres (conversion km -> m pour cohérence avec distances MAAS)
         
     Exemples :
         >>> haversine_distance(3.8547, 11.5021, 3.8667, 11.5174)  # Polytechnique -> Ekounou
-        ~2100.0  # mètres (approximation, itinéraire réel Mapbox ~5200m car routes sinueuses)
+        ~2100.0  # mètres (approximation, itinéraire réel MAAS ~5200m car routes sinueuses)
         
         >>> haversine_distance(0.0, 0.0, 0.0, 1.0)  # 1 degré longitude à équateur
         ~111320.0  # mètres (1° ≈ 111 km)
@@ -82,11 +82,11 @@ def calculer_sinuosite_base(distance_route: float, lat_depart: float, lon_depart
     """
     Calcule indice sinuosité base (Méthode 1) : ratio distance_route / distance_haversine.
     
-    C'est la méthode fallback la plus simple si données Mapbox manquent (pas de bearings/maneuvers).
+    C'est la méthode fallback la plus simple si données MAAS manquent (pas de bearings/maneuvers).
     Un ratio de 1.0 signifie trajet parfaitement droit (impossible en pratique), >1.5 = sinueux.
     
     Args:
-        distance_route (float): Distance réelle via Mapbox Directions (mètres)
+        distance_route (float): Distance réelle via MAAS /routing/route (mètres)
         lat_depart, lon_depart (float): Coords départ
         lat_arrivee, lon_arrivee (float): Coords arrivée
         
@@ -141,16 +141,16 @@ def calculer_sinuosite_base(distance_route: float, lat_depart: float, lon_depart
 
 def calculer_virages_par_km(maneuvers: List[Dict], distance_total_m: float) -> Tuple[int, float]:
     """
-    Calcule nombre et densité virages (Méthode 2) à partir des maneuvers Mapbox.
+    Calcule nombre et densité virages (Méthode 2) à partir des maneuvers MAAS.
     
-    Parse les étapes de navigation (maneuvers) retournées par Mapbox Directions pour compter
+    Parse les étapes de navigation (maneuvers) retournées par MAAS /routing/route pour compter
     virages significatifs et calculer densité (virages/km). Pondère par type :
     - "turn" (left/right/slight) : +1 virage
     - "rotary"/"roundabout" : +2 virages (plus complexe pour conducteur)
     - "depart"/"arrive"/"continue" : ignore (pas de virage)
     
     Args:
-        maneuvers (List[Dict]): Liste maneuvers extraits de Mapbox JSON
+        maneuvers (List[Dict]): Liste maneuvers extraits de MAAS JSON
             Structure attendue par élément : {
                 "type": "turn",
                 "modifier": "left",
@@ -220,7 +220,7 @@ def calculer_force_virages(maneuvers: List[Dict], distance_total_m: float) -> Op
     obtenir "degrés de virage par km" - mesure complexité itinéraire.
     
     Args:
-        maneuvers (List[Dict]): Maneuvers Mapbox avec bearing_before/bearing_after (degrés 0-360)
+        maneuvers (List[Dict]): Maneuvers MAAS avec bearing_before/bearing_after (degrés 0-360)
         distance_total_m (float): Distance totale mètres
         
     Returns:

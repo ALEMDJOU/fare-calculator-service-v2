@@ -3,7 +3,7 @@ Package utils pour intégrations externes et calculs.
 
 Modules :
 - calculations : Calculs géographiques (Haversine, sinuosité, tranches horaires)
-- mapbox_client : Intégration Mapbox APIs (Directions, Matrix, Isochrone, Search, Map Matching)
+- maas_client : Intégration API MAAS-Yowyob (Directions, Matrix, Isochrone, Search, Map Matching)
 - nominatim : Geocoding Nominatim (fallback gratuit)
 - openmeteo : Météo OpenMeteo (fallback météo automatique)
 
@@ -25,7 +25,7 @@ from .calculations import (
 )
 
 # Clients API
-from .mapbox_client import mapbox_client, MapboxClient
+from .maas_client import maas_client, MaasClient
 from .nominatim import nominatim_client, NominatimClient
 from .openmeteo import openmeteo_client, OpenMeteoClient
 
@@ -41,12 +41,12 @@ __all__ = [
     'convertir_type_zone_vers_label',
     
     # Clients API (instances)
-    'mapbox_client',
+    'maas_client',
     'nominatim_client',
     'openmeteo_client',
     
     # Classes (pour instanciation custom si nécessaire)
-    'MapboxClient',
+    'MaasClient',
     'NominatimClient',
     'OpenMeteoClient'
 ]

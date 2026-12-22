@@ -11,7 +11,7 @@ Les modèles incluent :
 - ServiceMarketplace : Services de l'écosystème Fare-Calculator (nos services)
 - ContactInfo : Informations de contact (singleton)
 
-Tous les modèles sont enrichis avec des données Mapbox (congestion, sinuosité, classes routes)
+Tous les modèles sont enrichis avec des données MAAS (congestion, sinuosité, classes routes)
 et supportent les fallbacks pour données manquantes (couverture Cameroun incomplète).
 """
 
@@ -41,10 +41,10 @@ class Point(models.Model):
         
     Exemples d'utilisation :
         - Filtrer trajets candidats : Trajet.objects.filter(point_depart__quartier="Ekounou")
-        - Prétraiter coords random -> POI proche via Mapbox Map Matching/Search
+        - Prétraiter coords random -> POI proche via MAAS /routing/map-match + /places/search
         
     Gestion manques :
-        Si quartier/ville absents (rare avec Mapbox Geocoding), fallback sur coords seules
+        Si quartier/ville absents (rare avec MAAS /geocode), fallback sur coords seules
         pour similarité (cercles fixes au lieu d'isochrones).
     """
     coords_latitude = models.FloatField(
@@ -60,7 +60,7 @@ class Point(models.Model):
     label = models.CharField(
         max_length=255,
         verbose_name="Nom du POI",
-        help_text="Nom du point d'intérêt connu des taxis (ex. 'Carrefour Ekounou'). Obtenu via Mapbox Search API.",
+        help_text="Nom du point d'intérêt connu des taxis (ex. 'Carrefour Ekounou'). Obtenu via MAAS /places/search.",
         db_index=True
     )
     ville = models.CharField(
@@ -76,7 +76,7 @@ class Point(models.Model):
         null=True,
         blank=True,
         verbose_name="Quartier",
-        help_text="Quartier/sous-quartier (ex. 'Ngoa-Ekelle'). CRITIQUE pour filtrage similarité avant calculs Mapbox.",
+        help_text="Quartier/sous-quartier (ex. 'Ngoa-Ekelle'). CRITIQUE pour filtrage similarité avant calculs MAAS.",
         db_index=True
     )
     arrondissement = models.CharField(
@@ -84,7 +84,7 @@ class Point(models.Model):
         null=True,
         blank=True,
         verbose_name="Arrondissement/Commune",
-        help_text="Commune (ex. 'Yaoundé II'). Extrait de 'context' Mapbox Geocoding."
+        help_text="Commune (ex. 'Yaoundé II'). Extrait de 'context' MAAS /geocode."
     )
     departement = models.CharField(
         max_length=100,
@@ -114,29 +114,29 @@ class Trajet(models.Model):
     """
     Représente un trajet réel ajouté par utilisateur avec prix payé et contexte.
     
-    Trajet enrichi avec données Mapbox (congestion, sinuosité, classes routes) et
+    Trajet enrichi avec données MAAS (congestion, sinuosité, classes routes) et
     variables contextuelles influençant prix (heure, météo, type zone). Base du système
     communautaire : plus de trajets = estimations précises.
     
     Champs Obligatoires :
         point_depart (ForeignKey Point) : POI de départ (ex. Polytechnique)
         point_arrivee (ForeignKey Point) : POI d'arrivée (ex. Carrefour Ekounou)
-        distance (float) : Distance routière en mètres (via Mapbox Directions API)
+        distance (float) : Distance routière en mètres (via MAAS /routing/route)
         prix (float) : Prix payé en CFA (collecté utilisateur, donnée cruciale)
         
     Champs Contextuels (optionnels avec fallbacks) :
         heure (str) : Tranche horaire (matin/apres-midi/soir/nuit) ou null -> auto via datetime.now()
         meteo (int) : Code météo (0=soleil, 1=pluie légère, 2=pluie forte, 3=orage) ou null -> OpenMeteo API
-        type_zone (int) : Type de zone (0=urbaine, 1=mixte, 2=rurale) ou null -> déduit via Mapbox classes routes
+        type_zone (int) : Type de zone (0=urbaine, 1=mixte, 2=rurale) ou null -> déduit via MAAS classes routes
         congestion_user (int) : Niveau embouteillage selon user (1-10 scale, 1=fluide, 10=bloqué) ou null
         
-    Champs Enrichis Mapbox (calculés avant stockage) :
-        congestion_moyen (float) : Moyenne congestion Mapbox (0-100) ou null si "unknown"
+    Champs Enrichis MAAS (calculés avant stockage) :
+        congestion_moyen (float) : Moyenne congestion MAAS (0-100) ou null si "unknown"
         sinuosite_indice (float) : Indice sinuosité calculé (1.0=ligne droite, >1.5=sinueux) via bearings/maneuvers
         route_classe_dominante (str) : Classe route principale ("primary", "secondary", etc.) ou null
         nb_virages (int) : Nombre de virages significatifs (type "turn"/"rotary")
         force_virages (float) : Somme angles virages / distance (°/km) pour complexité itinéraire
-        duree_estimee (float) : Durée Mapbox en secondes (avec trafic) pour référence
+        duree_estimee (float) : Durée MAAS en secondes (avec trafic) pour référence
         
     Exemples JSON attendu lors ajout :
         {
@@ -150,18 +150,18 @@ class Trajet(models.Model):
         }
         
     Gestion manques :
-        - Si congestion Mapbox "unknown" : fallback heure/type_zone (urbaine=50 par défaut)
+        - Si congestion MAAS "unknown" : fallback heure/type_zone (urbaine=50 par défaut)
         - Si bearings manquants : sinuosité via Méthode 1 (distance/ligne droite)
         - Si météo null : appeler OpenMeteo avec coords, mapper à code 0-3
         - Si heure null : datetime.now() -> tranche
         
     Workflow ajout :
         1. Valider départ/arrivée (coords ou nom -> convert via Nominatim si nom)
-        2. Appeler Mapbox Directions API (driving-traffic, annotations=congestion,maxspeed,duration)
+        2. Appeler MAAS /routing/route (driving-traffic, annotations=congestion,maxspeed,duration)
         3. Parser JSON : calculer sinuosité (3 méthodes, prioriser force virages), extraire congestion_moyen, classe_dominante
         4. Fallbacks si manques (logs warnings)
         5. Sauvegarder Trajet avec tous champs
-        6. Cache résultats Mapbox en BD pour réutilisation (filtrer par quartier avant requêtes)
+        6. Cache résultats MAAS en BD pour réutilisation (filtrer par quartier avant requêtes)
     """
     
     # Choix tranches horaires (impacts prix selon docs projet)
@@ -191,7 +191,7 @@ class Trajet(models.Model):
     # Champs obligatoires de base
     distance = models.FloatField(
         verbose_name="Distance (mètres)",
-        help_text="Distance routière via Mapbox Directions API (driving-traffic). Inclut détours réels.",
+        help_text="Distance routière via MAAS /routing/route (driving-traffic). Inclut détours réels.",
         validators=[MinValueValidator(0.0)]
     )
     prix = models.FloatField(
@@ -220,14 +220,14 @@ class Trajet(models.Model):
         null=True,
         blank=True,
         verbose_name="Type de zone",
-        help_text="0=Urbaine, 1=Mixte, 2=Rurale. Si null, déduire via classes routes Mapbox (primary=urbaine).",
+        help_text="0=Urbaine, 1=Mixte, 2=Rurale. Si null, déduire via classes routes MAAS (primary=urbaine).",
         validators=[MinValueValidator(0), MaxValueValidator(2)]
     )
     congestion_user = models.IntegerField(
         null=True,
         blank=True,
         verbose_name="Congestion utilisateur (1-10)",
-        help_text="Niveau embouteillages selon user (1=fluide, 10=bloqué). Complète Mapbox pour zones non couvertes.",
+        help_text="Niveau embouteillages selon user (1=fluide, 10=bloqué). Complète MAAS pour zones non couvertes.",
         validators=[MinValueValidator(1), MaxValueValidator(10)]
     )
     qualite_trajet = models.IntegerField(
@@ -237,12 +237,12 @@ class Trajet(models.Model):
         validators=[MinValueValidator(1), MaxValueValidator(10)]
     )
     
-    # Enrichissements Mapbox (calculés avant stockage)
+    # Enrichissements MAAS (calculés avant stockage)
     congestion_moyen = models.FloatField(
         null=True,
         blank=True,
-        verbose_name="Congestion Mapbox (0-100)",
-        help_text="Moyenne congestion segments Mapbox. Null si 'unknown' pour tous segments (fréquent Cameroun)."
+        verbose_name="Congestion MAAS (0-100)",
+        help_text="Moyenne congestion segments MAAS. Null si 'unknown' pour tous segments (fréquent Cameroun)."
     )
     sinuosite_indice = models.FloatField(
         null=True,
@@ -256,14 +256,14 @@ class Trajet(models.Model):
         null=True,
         blank=True,
         verbose_name="Classe route dominante",
-        help_text="'primary', 'secondary', 'tertiary', etc. via Mapbox Streets v8. Null si indisponible.",
+        help_text="'primary', 'secondary', 'tertiary', etc. via MAAS (non fourni : null). Null si indisponible.",
         db_index=True
     )
     nb_virages = models.IntegerField(
         null=True,
         blank=True,
         verbose_name="Nombre de virages",
-        help_text="Nombre maneuvers type 'turn'/'rotary' dans itinéraire Mapbox.",
+        help_text="Nombre maneuvers type 'turn'/'rotary' dans itinéraire MAAS.",
         validators=[MinValueValidator(0)]
     )
     force_virages = models.FloatField(
@@ -277,7 +277,7 @@ class Trajet(models.Model):
         null=True,
         blank=True,
         verbose_name="Durée estimée (secondes)",
-        help_text="Durée via Mapbox avec trafic. Pour info uniquement.",
+        help_text="Durée via MAAS avec trafic. Pour info uniquement.",
         validators=[MinValueValidator(0.0)]
     )
     
@@ -317,13 +317,13 @@ class Trajet(models.Model):
         # TODO : Équipe implémente via utils.calculations.haversine_distance
         pass
     
-    def calculate_sinuosite_from_mapbox_data(self, mapbox_json):
+    def calculate_sinuosite_from_maas_data(self, maas_json):
         """
-        Calcule indice sinuosité à partir du JSON Mapbox Directions.
+        Calcule indice sinuosité à partir du JSON MAAS /routing/route.
         Priorise force virages (Méthode 3) si bearings complets, sinon fallback Méthode 1/2.
         
         Args:
-            mapbox_json (dict): Réponse complète Mapbox Directions API avec steps, maneuvers, bearings
+            maas_json (dict): Réponse complète MAAS /routing/route avec steps, maneuvers, bearings
             
         Returns:
             dict: {
@@ -355,7 +355,7 @@ class Trajet(models.Model):
         Gestion manques Cameroun :
             Si >50% segments "unknown" bearings, log warning et utiliser Méthode 2 ou 1.
         """
-        # TODO : Équipe implémente logique complète avec parsing JSON Mapbox
+        # TODO : Équipe implémente logique complète avec parsing JSON MAAS
         # TODO : Gérer cas "unknown" fréquents (fallbacks successifs)
         # TODO : Stocker résultats dans self.sinuosite_indice, nb_virages, force_virages avant save()
         pass

@@ -60,6 +60,7 @@ router.register(r'services-marketplace', ServiceMarketplaceViewSet, basename='se
 router.register(r'contact-info', ContactInfoViewSet, basename='contact-info')
 
 from .async_views import AsyncEstimateView
+from .maas_proxy_views import MaasProxyView
 
 # URLs patterns
 urlpatterns = [
@@ -83,7 +84,10 @@ urlpatterns = [
     
     # Tarifs standards (pas d'auth requise - données publiques)
     path('tarifs-standards/', TarifStandardView.as_view(), name='tarifs-standards'),
-    
+
+    # Relais carte MAAS-Yowyob (fond de carte, recherche, géocodage, itinéraires) - ApiKey requise
+    path('maas/<path:path>', MaasProxyView.as_view(), name='maas-proxy'),
+
     # ========================================
     # Routes Authentification Mobile (Firebase)
     # Ces routes n'utilisent PAS ApiKey, mais Bearer token Firebase

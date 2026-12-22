@@ -157,7 +157,7 @@ def test_comparaison_trajets():
 
 
 def test_fallback_scenario():
-    """Test du scénario fallback (sans données Mapbox)."""
+    """Test du scénario fallback (sans données MAAS)."""
     print("\n" + "=" * 60)
     print("TEST 4: Scénario fallback (simulation)")
     print("=" * 60)

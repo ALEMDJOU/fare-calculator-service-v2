@@ -242,11 +242,15 @@ CELERY_TIMEZONE = 'Africa/Douala'  # Pour Cameroun
 # CONFIGURATION APIs EXTERNES
 # ==============================================================================
 
-# Mapbox API Configuration
-MAPBOX_ACCESS_TOKEN = os.getenv('MAPBOX_TOKEN')
-MAPBOX_BASE_URL = os.getenv('MAPBOX_BASE_URL', 'https://api.mapbox.com')
-MAPBOX_CACHE_ENABLED = os.getenv('MAPBOX_CACHE_ENABLED', 'True').lower() == 'true'
-MAPBOX_CACHE_TTL_SECONDS = int(os.getenv('MAPBOX_CACHE_TTL_SECONDS', '3600'))  # 1h pour données trafic dynamiques
+# MAAS-Yowyob API Configuration (cartes, itinéraires, géocodage) - remplace Mapbox
+# Guide : GUIDE_MAAS/index.html. Chaque appel porte "Authorization: Bearer <jeton Kernel>".
+MAAS_BASE_URL = os.getenv('MAAS_BASE_URL', 'https://map.yowyob.com/maas-api/v1')
+MAAS_ACCESS_TOKEN = os.getenv('MAAS_ACCESS_TOKEN')  # Jeton Bearer fixe (ou utiliser MAAS_TOKEN_URL)
+MAAS_TOKEN_URL = os.getenv('MAAS_TOKEN_URL')  # Émetteur de jetons renvoyant {"access_token": ...}
+MAAS_CACHE_ENABLED = os.getenv('MAAS_CACHE_ENABLED', 'True').lower() == 'true'
+MAAS_CACHE_TTL_SECONDS = int(os.getenv('MAAS_CACHE_TTL_SECONDS', '3600'))
+MAAS_TIMEOUT_SECONDS = int(os.getenv('MAAS_TIMEOUT_SECONDS', '15'))
+MAAS_TILE_CACHE_SECONDS = int(os.getenv('MAAS_TILE_CACHE_SECONDS', '86400'))  # Cache serveur des tuiles (quota MAAS)
 
 # OpenMeteo API Configuration (gratuit, pas de token)
 OPENMETEO_BASE_URL = os.getenv('OPENMETEO_BASE_URL', 'https://api.open-meteo.com/v1')

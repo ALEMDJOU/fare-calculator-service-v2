@@ -1,4 +1,4 @@
-"""
+﻿"""
 Views Django REST Framework pour l'API d'estimation des prix de taxi.
 
 Endpoints principaux :
@@ -10,9 +10,9 @@ Endpoints principaux :
 Logique estimation hiérarchique (dans EstimateView) :
     1. check_similar_match : Recherche trajets similaires avec périmètres progressifs
        - Filtrage grossier par quartiers/arrondissement (optimisation queries BD)
-       - Vérification similarité points via isochrones Mapbox (2min étroit, 5min élargi) 
+       - Vérification similarité points via isochrones MAAS (2min étroit, 5min élargi) 
          OU cercles Haversine fallback (50m/150m si isochrones échouent)
-       - Validation distances/durées via Mapbox Matrix API
+       - Validation distances/durées via MAAS /routing/matrix
        - Si match périmètre étroit (2min/50m) : Prix direct sans ajustement
        - Si match périmètre élargi (5min/150m) : Prix avec ajustements (distance extra, congestion)
        - Fallback variables : Si pas de match avec heure/météo exactes, chercher avec différentes 
@@ -57,7 +57,7 @@ from .serializers import (
     TarifStandardContextSerializer
 )
 from .utils import (
-    mapbox_client,
+    maas_client,
     nominatim_client,
     openmeteo_client,
     haversine_distance,
@@ -78,7 +78,7 @@ class PointViewSet(viewsets.ReadOnlyModelViewSet):
         GET /api/points/?quartier=Ekounou : Filtrage par quartier
         GET /api/points/?ville=Yaoundé : Filtrage par ville
         
-    Utilisé principalement admin/debug. Frontend utilise Search API Mapbox pour auto-complétion.
+    Utilisé principalement admin/debug. Frontend utilise MAAS /places/autocomplete pour auto-complétion.
     """
     queryset = Point.objects.all()
     serializer_class = PointSerializer
@@ -346,7 +346,7 @@ class EstimateView(APIView):
     **Variables optionnelles :** 
     - Si `heure` absent : Détectée automatiquement (datetime.now())
     - Si `meteo` absent : Appelée via OpenMeteo API (coords départ)
-    - Si `type_zone` absent : Déduite via Mapbox (analyse classes routes)
+    - Si `type_zone` absent : Déduite via MAAS (analyse classes routes)
     - Si `congestion_user` absent : Défaut à 5 (neutre)
     
     ====================
@@ -553,8 +553,8 @@ class EstimateView(APIView):
         
         return self._process_estimate(serializer.validated_data)
     
-    # Instance MapboxClient pour les appels API
-    mapbox_client = mapbox_client
+    # Instance MaasClient pour les appels API
+    maas_client = maas_client
     
     def _process_estimate(self, validated_data: Dict) -> Response:
         """
@@ -644,27 +644,27 @@ class EstimateView(APIView):
                 logger.warning(f"[GEOCODE] Erreur Nominatim arrivee: {e}")
         
         # ============================================================
-        # ÉTAPE 3 : CALCUL DISTANCE/DURÉE VIA MAPBOX DIRECTIONS
+        # ÉTAPE 3 : CALCUL DISTANCE/DURÉE VIA MAAS DIRECTIONS
         # ============================================================
         
         distance_metres = None
         duree_secondes = None
-        congestion_mapbox = None
+        congestion_maas = None
         route_classe = None
         sinuosite_indice = None
         nb_virages_calc = None
         
         try:
-            logger.info("[MAPBOX] Appel Directions API...")
+            logger.info("[MAAS] Appel Directions API...")
             
-            # Mapbox attend [lon, lat]
-            coords_mapbox = [
+            # MAAS attend [lon, lat]
+            coords_maas = [
                 [depart_coords[1], depart_coords[0]],
                 [arrivee_coords[1], arrivee_coords[0]]
             ]
             
-            directions = mapbox_client.get_directions(
-                coordinates=coords_mapbox,
+            directions = maas_client.get_directions(
+                coordinates=coords_maas,
                 profile='driving-traffic',
                 annotations=['congestion', 'duration', 'distance'],
                 steps=True
@@ -676,10 +676,10 @@ class EstimateView(APIView):
                 duree_secondes = route.get('duration', 0)
                 
                 # Extraire congestion moyenne
-                congestion_mapbox = mapbox_client.extract_congestion_moyen(directions)
+                congestion_maas = maas_client.extract_congestion_moyen(directions)
                 
                 # Extraire classe route dominante
-                route_classe = mapbox_client.extract_route_classe_dominante(directions)
+                route_classe = maas_client.extract_route_classe_dominante(directions)
 
                 # Calculer sinuosité (distance route vs haversine)
                 sinuosite_indice = calculer_sinuosite_base(
@@ -699,14 +699,14 @@ class EstimateView(APIView):
                 if maneuvers:
                     nb_virages_calc, _ = calculer_virages_par_km(maneuvers, distance_metres)
                 
-                logger.info(f"[MAPBOX] Distance: {distance_metres:.0f}m ({distance_metres/1000:.2f}km)")
-                logger.info(f"[MAPBOX] Duree: {duree_secondes:.0f}s ({duree_secondes/60:.1f}min)")
-                logger.info(f"[MAPBOX] Congestion: {congestion_mapbox}, Classe route: {route_classe}")
+                logger.info(f"[MAAS] Distance: {distance_metres:.0f}m ({distance_metres/1000:.2f}km)")
+                logger.info(f"[MAAS] Duree: {duree_secondes:.0f}s ({duree_secondes/60:.1f}min)")
+                logger.info(f"[MAAS] Congestion: {congestion_maas}, Classe route: {route_classe}")
             else:
                 raise ValueError("Pas de route trouvee")
                 
         except Exception as e:
-            logger.warning(f"[MAPBOX] Erreur ({e}) - fallback Haversine")
+            logger.warning(f"[MAAS] Erreur ({e}) - fallback Haversine")
             
             # Fallback Haversine - IMPORTANT: garder la distance ligne droite séparée
             distance_ligne_droite = haversine_distance(
@@ -717,10 +717,10 @@ class EstimateView(APIView):
             distance_metres = distance_ligne_droite * 1.3
             
             duree_secondes = distance_metres / 8.33  # ~30 km/h
-            congestion_mapbox = 50.0  # Valeur par défaut urbaine
+            congestion_maas = 50.0  # Valeur par défaut urbaine
             
             # Sinuosité fallback : valeur par défaut urbaine (pas de calcul possible)
-            # On ne peut pas calculer la vraie sinuosité sans données Mapbox
+            # On ne peut pas calculer la vraie sinuosité sans données MAAS
             sinuosite_indice = 1.3  # Valeur typique urbaine (=coefficient utilisé)
             nb_virages_calc = int(distance_metres / 500) if distance_metres else None
             
@@ -778,7 +778,7 @@ class EstimateView(APIView):
                 'meteo_label': {0: 'Soleil', 1: 'Pluie legere', 2: 'Pluie forte', 3: 'Orage'}.get(meteo, 'Inconnu'),
                 'type_zone': type_zone,
                 'type_zone_label': {0: 'Urbaine', 1: 'Mixte', 2: 'Rurale'}.get(type_zone, 'Inconnue'),
-                'congestion_mapbox': congestion_mapbox,
+                'congestion_mapbox': congestion_maas,
                 'sinuosite_indice': sinuosite_indice,
                 'nb_virages_estimes': nb_virages_calc,
                 'route_classe': route_classe
@@ -830,7 +830,7 @@ class EstimateView(APIView):
         similar_result = self.check_similar_match(
             depart_coords=depart_coords,
             arrivee_coords=arrivee_coords,
-            distance_mapbox=distance_metres,
+            distance_maas=distance_metres,
             heure=heure,
             meteo=meteo,
             type_zone=type_zone,
@@ -862,7 +862,7 @@ class EstimateView(APIView):
             'meteo_label': {0: 'Soleil', 1: 'Pluie legere', 2: 'Pluie forte', 3: 'Orage'}.get(meteo, 'Inconnu'),
             'type_zone': type_zone,
             'type_zone_label': {0: 'Urbaine', 1: 'Mixte', 2: 'Rurale'}.get(type_zone, 'Inconnue'),
-            'congestion_mapbox': congestion_mapbox,
+            'congestion_mapbox': congestion_maas,
             'sinuosite_indice': sinuosite_indice,
             'nb_virages_estimes': nb_virages_calc,
             'route_classe': route_classe
@@ -917,7 +917,7 @@ class EstimateView(APIView):
                 heure=heure,
                 meteo=meteo,
                 type_zone=type_zone,
-                congestion_mapbox=congestion_mapbox,
+                congestion_maas=congestion_maas,
                 congestion_user=congestion_user,
                 sinuosite=sinuosite_indice,
                 nb_virages=nb_virages_calc,
@@ -1062,7 +1062,7 @@ class EstimateView(APIView):
         self,
         depart_coords: List[float],
         arrivee_coords: List[float],
-        distance_mapbox: float,
+        distance_maas: float,
         heure: Optional[str],
         meteo: Optional[int],
         type_zone: Optional[int],
@@ -1112,7 +1112,7 @@ class EstimateView(APIView):
                - Cela réduit candidats de 1000+ à ~20-50 trajets à vérifier
             
             2. NIVEAU 1A : PÉRIMÈTRE ÉTROIT + Variables EXACTES
-               a) Générer isochrones Mapbox 2 minutes (ou fallback cercles 50m si Mapbox échoue)
+               a) Générer isochrones MAAS 2 minutes (ou fallback cercles 50m si MAAS échoue)
                b) Filtrer trajets BD par heure EXACTE et meteo EXACTE
                c) Vérifier containment isochrone/cercle pour départ ET arrivée
                d) Vérifier distance routière ±10%
@@ -1133,7 +1133,7 @@ class EstimateView(APIView):
                f) Retourner statut='similaire_variables_diff_etroit', fiabilité 0.85
             
             4. NIVEAU 2A : PÉRIMÈTRE ÉLARGI + Variables EXACTES
-               a) Générer isochrones Mapbox 5 minutes (ou fallback cercles 150m)
+               a) Générer isochrones MAAS 5 minutes (ou fallback cercles 150m)
                b) Filtrer par heure EXACTE et meteo EXACTE
                c) Vérifier containment + distance ±20% (tolérance plus large)
                d) Si match : Calculer ajustement DISTANCE via Matrix API :
@@ -1157,7 +1157,7 @@ class EstimateView(APIView):
         
         Args:
             depart_coords, arrivee_coords : [lat, lon] nouveau trajet
-            distance_mapbox : Distance routière calculée pour nouveau trajet (mètres)
+            distance_maas : Distance routière calculée pour nouveau trajet (mètres)
             heure, meteo, type_zone : Variables contextuelles demandées (peuvent être None)
             congestion_user : Embouteillages ressentis user 1-10 (optionnel)
             
@@ -1246,7 +1246,7 @@ class EstimateView(APIView):
             }
             
         Gestion edge cases :
-            - Si isochrones Mapbox échouent (NoRoute, routes manquantes Cameroun) :
+            - Si isochrones MAAS échouent (NoRoute, routes manquantes Cameroun) :
               **TOUJOURS fallback cercles Haversine** (settings.CIRCLE_RADIUS_ETROIT_M / ELARGI_M)
             - Si quartiers extraction échoue (Nominatim timeout) :
               Filtrer par ville ou skip filtrage (query full BD, plus lent mais exhaustif)
@@ -1276,7 +1276,7 @@ class EstimateView(APIView):
            - Cette fonction retourne seulement statut pour indiquer si ML ou similarity a été utilisé.
         
         2. Congestion/sinuosité en BD : 
-           - Stockées : Trajet.congestion_moyen (0-100 Mapbox), Trajet.sinuosite_indice (≥1.0)
+           - Stockées : Trajet.congestion_moyen (0-100 MAAS), Trajet.sinuosite_indice (≥1.0)
            - Usage principal : Features ML pour predict_prix_ml()
            - Usage secondaire : Analyse patterns (ex: routes sinueuses = prix plus élevés)
         
@@ -1288,7 +1288,7 @@ class EstimateView(APIView):
         from shapely.geometry import shape, Point as ShapelyPoint
 
         logger.info(
-            f"[SIMILAR] Demande distance={distance_mapbox:.0f}m heure={heure} meteo={meteo} type_zone={type_zone}"
+            f"[SIMILAR] Demande distance={distance_maas:.0f}m heure={heure} meteo={meteo} type_zone={type_zone}"
         )
         
         # 1. FILTRAGE GROSSIER : Récupérer unités administratives pour filtrer candidats BD
@@ -1346,7 +1346,7 @@ class EstimateView(APIView):
             candidats=candidats,
             depart_coords=depart_coords,
             arrivee_coords=arrivee_coords,
-            distance_mapbox=distance_mapbox,
+            distance_maas=distance_maas,
             heure=heure,
             meteo=meteo,
             type_zone=type_zone,
@@ -1361,7 +1361,7 @@ class EstimateView(APIView):
             candidats=candidats,
             depart_coords=depart_coords,
             arrivee_coords=arrivee_coords,
-            distance_mapbox=distance_mapbox,
+            distance_maas=distance_maas,
             heure=heure,
             meteo=meteo,
             type_zone=type_zone,
@@ -1376,7 +1376,7 @@ class EstimateView(APIView):
             candidats=candidats,
             depart_coords=depart_coords,
             arrivee_coords=arrivee_coords,
-            distance_mapbox=distance_mapbox,
+            distance_maas=distance_maas,
             heure=heure,
             meteo=meteo,
             type_zone=type_zone,
@@ -1391,7 +1391,7 @@ class EstimateView(APIView):
             candidats=candidats,
             depart_coords=depart_coords,
             arrivee_coords=arrivee_coords,
-            distance_mapbox=distance_mapbox,
+            distance_maas=distance_maas,
             heure=heure,
             meteo=meteo,
             type_zone=type_zone,
@@ -1410,7 +1410,7 @@ class EstimateView(APIView):
         candidats,
         depart_coords: List[float],
         arrivee_coords: List[float],
-        distance_mapbox: float,
+        distance_maas: float,
         heure: Optional[str],
         meteo: Optional[int],
         type_zone: Optional[int],
@@ -1423,7 +1423,7 @@ class EstimateView(APIView):
         Args:
             candidats : QuerySet trajets pré-filtrés géographiquement
             depart_coords, arrivee_coords : Coords [lat, lon]
-            distance_mapbox : Distance routière requête (mètres)
+            distance_maas : Distance routière requête (mètres)
             heure, meteo, type_zone : Variables contextuelles
             perimetre : 'etroit' (2min/50m) ou 'elargi' (5min/150m)
             variables_exactes : True = filtrer heure/météo, False = ignorer filtres
@@ -1464,15 +1464,15 @@ class EstimateView(APIView):
         if query.count() < 1:
             return None
         
-        # 3. VÉRIFICATION PÉRIMÈTRE : Isochrones Mapbox ou fallback cercles Haversine
+        # 3. VÉRIFICATION PÉRIMÈTRE : Isochrones MAAS ou fallback cercles Haversine
         try:
-            # Tenter isochrones Mapbox
-            iso_depart = mapbox_client.get_isochrone(
-                coordinates=[depart_coords[1], depart_coords[0]],  # Mapbox attend [lon, lat]
+            # Tenter isochrones MAAS
+            iso_depart = maas_client.get_isochrone(
+                coordinates=[depart_coords[1], depart_coords[0]],  # MAAS attend [lon, lat]
                 contours_minutes=[isochrone_minutes],
                 profile='driving-traffic'
             )
-            iso_arrivee = mapbox_client.get_isochrone(
+            iso_arrivee = maas_client.get_isochrone(
                 coordinates=[arrivee_coords[1], arrivee_coords[0]],
                 contours_minutes=[isochrone_minutes],
                 profile='driving-traffic'
@@ -1487,10 +1487,10 @@ class EstimateView(APIView):
                     f"[SIMILAR] Isochrones {perimetre} {isochrone_minutes}min OK (poly départ {len(iso_depart['features'])} feat)"
                 )
             else:
-                raise ValueError("Isochrones Mapbox retournés vides")
+                raise ValueError("Isochrones MAAS retournés vides")
                 
         except Exception as e:
-            logger.warning(f"Isochrones Mapbox échec ({e}). Fallback cercles Haversine {circle_radius_m}m.")
+            logger.warning(f"Isochrones MAAS échec ({e}). Fallback cercles Haversine {circle_radius_m}m.")
             poly_depart = None
             poly_arrivee = None
             use_isochrones = False
@@ -1503,7 +1503,7 @@ class EstimateView(APIView):
             point_arr_trajet = ShapelyPoint(trajet.point_arrivee.coords_longitude, trajet.point_arrivee.coords_latitude)
             
             if use_isochrones:
-                # Méthode Mapbox : containment Shapely
+                # Méthode MAAS : containment Shapely
                 if poly_depart.contains(point_dep_trajet) and poly_arrivee.contains(point_arr_trajet):
                     matches.append(trajet)
             else:
@@ -1531,12 +1531,12 @@ class EstimateView(APIView):
         matches_with_distance = []
         for trajet in matches:
             # Calculer différence distance : trajet demandé vs trajet BD
-            distance_diff = abs(distance_mapbox - trajet.distance)
-            distance_tolerance = (tolerance_pourcent / 100.0) * distance_mapbox
+            distance_diff = abs(distance_maas - trajet.distance)
+            distance_tolerance = (tolerance_pourcent / 100.0) * distance_maas
             
             # Accepter si dans tolérance
             if distance_diff <= distance_tolerance:
-                distance_extra = distance_mapbox - trajet.distance  # Peut être négatif !
+                distance_extra = distance_maas - trajet.distance  # Peut être négatif !
                 matches_with_distance.append({
                     'trajet': trajet,
                     'distance_extra': distance_extra
@@ -1668,7 +1668,7 @@ class EstimateView(APIView):
         heure: Optional[str],
         meteo: Optional[int],
         type_zone: Optional[int],
-        congestion_mapbox: Optional[float] = None,
+        congestion_maas: Optional[float] = None,
         congestion_user: Optional[int] = None,
         sinuosite: Optional[float] = None,
         nb_virages: Optional[int] = None,
@@ -1684,7 +1684,7 @@ class EstimateView(APIView):
         except ImportError:
             taxi_predictor = None
 
-        # Distance et durée finales (privilégier Mapbox déjà calculé)
+        # Distance et durée finales (privilégier MAAS déjà calculé)
         dist_finale = distance_override or distance_metres
         if dist_finale is None:
             dist_finale = haversine_distance(
@@ -1694,7 +1694,7 @@ class EstimateView(APIView):
         duree_finale = duree_override or (dist_finale / 8.33 if dist_finale else None)
 
         # Caractéristiques complémentaires
-        congestion_finale = congestion_mapbox if congestion_mapbox is not None else (
+        congestion_finale = congestion_maas if congestion_maas is not None else (
             float(congestion_user) * 10 if congestion_user is not None else 50.0
         )
         sinuosite_finale = sinuosite or calculer_sinuosite_base(
@@ -1834,7 +1834,7 @@ class EstimateView(APIView):
             heure : Tranche horaire ('matin', 'apres-midi', 'soir', 'nuit')
             meteo : Code météo (0=soleil, 1=pluie légère, 2=pluie forte, 3=orage)
             type_zone : Type zone (0=urbaine, 1=mixte, 2=rurale)
-            congestion : Niveau congestion Mapbox (0-100) ou None
+            congestion : Niveau congestion MAAS (0-100) ou None
             sinuosite : Indice sinuosité (≥1.0) ou None
             nb_virages : Nombre virages significatifs ou None
             qualite_trajet : Évaluation difficulté trajet (1-10) ou None **[NOUVEAU - PRÉPARATION]**
@@ -1904,8 +1904,8 @@ class AddTrajetView(APIView):
     Workflow :
         1. Valider inputs via TrajetSerializer (nested Points)
         2. Appliquer prétraitements :
-            - Si coords random (pas POI nommé), convertir via Map Matching + Search Mapbox
-            - Appeler Mapbox Directions pour distance, enrichissements (congestion, sinuosité)
+            - Si coords random (pas POI nommé), convertir via MAAS /routing/map-match + /places/search
+            - Appeler MAAS /routing/route pour distance, enrichissements (congestion, sinuosité)
             - Fallbacks variables optionnelles (heure, météo, type_zone)
         3. Sauvegarder Points (ou récupérer si existent déjà)
         4. Créer Trajet avec tous champs enrichis
@@ -1972,7 +1972,7 @@ class HealthCheckView(APIView):
         - Django répond
         - BD accessible
         - Redis/Celery connecté
-        - APIs externes (Mapbox, Nominatim, OpenMeteo) accessibles (optionnel)
+        - APIs externes (MAAS, Nominatim, OpenMeteo) accessibles (optionnel)
         
     Retourne :
         {
@@ -1981,7 +1981,7 @@ class HealthCheckView(APIView):
             "checks": {
                 "database": "ok",
                 "redis": "ok",
-                "mapbox": "ok",
+                "maas": "ok",
                 "nominatim": "ok",
                 "openmeteo": "ok"
             }
@@ -2014,12 +2014,12 @@ class HealthCheckView(APIView):
         
         # TODO : Checks APIs externes (optionnels, peuvent être lents)
         # try:
-        #     mapbox_test = mapbox_client.get_directions([[11.50, 3.85], [11.51, 3.86]])
-        #     checks['mapbox'] = 'ok' if mapbox_test else 'error'
+        #     maas_test = maas_client.get_directions([[11.50, 3.85], [11.51, 3.86]])
+        #     checks['maas'] = 'ok' if maas_test else 'error'
         # except:
-        #     checks['mapbox'] = 'error'
+        #     checks['maas'] = 'error'
         
-        checks['mapbox'] = 'not_checked'
+        checks['maas'] = 'not_checked'
         checks['nominatim'] = 'not_checked'
         checks['openmeteo'] = 'not_checked'
         

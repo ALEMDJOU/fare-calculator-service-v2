@@ -132,7 +132,7 @@ class TrajetAdmin(admin.ModelAdmin):
         ('Contexte', {
             'fields': ('heure', 'meteo', 'type_zone', 'congestion_user')
         }),
-        ('Données Mapbox (calculées automatiquement)', {
+        ('Données MAAS (calculées automatiquement)', {
             'fields': (
                 'distance', 'duree_estimee', 'congestion_moyen', 
                 'sinuosite_indice', 'nb_virages', 'force_virages', 

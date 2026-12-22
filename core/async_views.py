@@ -2,7 +2,7 @@
 Async Views pour Django - Version ASGI avec httpx.
 
 Ce module contient les versions async des vues critiques pour une meilleure
-performance I/O (appels Mapbox, OpenMeteo, Nominatim).
+performance I/O (appels MAAS, OpenMeteo, Nominatim).
 
 Usage (urls.py):
     from core.async_views import AsyncEstimateView
@@ -20,7 +20,7 @@ from django.views import View
 from asgiref.sync import sync_to_async
 
 from .models import Trajet
-from .utils.async_mapbox_client import AsyncMapboxClient
+from .utils.async_maas_client import AsyncMaasClient
 from .utils.openmeteo import OpenMeteoClient
 from .utils.nominatim import NominatimClient
 from .utils.calculations import (
@@ -41,7 +41,7 @@ class AsyncEstimateView(View):
     Version async de EstimateView pour POST /api/estimate-async/.
     
     Avantages:
-    - Appels Mapbox non-bloquants via httpx.AsyncClient
+    - Appels MAAS non-bloquants via httpx.AsyncClient
     - Meilleure concurrence sous charge
     
     Limitations:
@@ -112,21 +112,21 @@ class AsyncEstimateView(View):
                 logger.warning(f"Nominatim error: {e}")
                 arrivee_label = f"Point ({arrivee_coords[0]:.4f}, {arrivee_coords[1]:.4f})"
         
-        # ASYNC Mapbox call
+        # ASYNC MAAS call
         distance_metres = None
         duree_secondes = None
-        congestion_mapbox = None
+        congestion_maas = None
         
         try:
-            async with AsyncMapboxClient() as mapbox:
-                # Mapbox expects [lon, lat]
-                coords_mapbox = [
+            async with AsyncMaasClient() as maas:
+                # MAAS expects [lon, lat]
+                coords_maas = [
                     [depart_coords[1], depart_coords[0]],
                     [arrivee_coords[1], arrivee_coords[0]]
                 ]
                 
-                directions = await mapbox.get_directions(
-                    coordinates=coords_mapbox,
+                directions = await maas.get_directions(
+                    coordinates=coords_maas,
                     annotations=['congestion', 'duration', 'distance'],
                 )
                 
@@ -134,19 +134,19 @@ class AsyncEstimateView(View):
                     route = directions['routes'][0]
                     distance_metres = route.get('distance', 0)
                     duree_secondes = route.get('duration', 0)
-                    congestion_mapbox = mapbox.extract_congestion_moyen(directions)
+                    congestion_maas = maas.extract_congestion_moyen(directions)
                 else:
                     raise ValueError("No route")
                     
         except Exception as e:
-            logger.warning(f"Mapbox async error: {e}, falling back to Haversine")
+            logger.warning(f"MAAS async error: {e}, falling back to Haversine")
             distance_ligne_droite = haversine_distance(
                 depart_coords[0], depart_coords[1],
                 arrivee_coords[0], arrivee_coords[1]
             )
             distance_metres = distance_ligne_droite * 1.3
             duree_secondes = distance_metres / 8.33
-            congestion_mapbox = 50.0
+            congestion_maas = 50.0
         
         # Search similar trips (ORM - sync wrapped)
         similar_result = await self._search_similar_trips(
@@ -169,7 +169,7 @@ class AsyncEstimateView(View):
                     "duree_secondes": duree_secondes,
                     "heure": heure,
                     "meteo": meteo,
-                    "congestion_mapbox": congestion_mapbox,
+                    "congestion_mapbox": congestion_maas,
                 }
             })
         else:
@@ -187,7 +187,7 @@ class AsyncEstimateView(View):
                     "duree_secondes": duree_secondes,
                     "heure": heure,
                     "meteo": meteo,
-                    "congestion_mapbox": congestion_mapbox,
+                    "congestion_mapbox": congestion_maas,
                 }
             })
     
@@ -196,7 +196,7 @@ class AsyncEstimateView(View):
         self,
         depart_coords,
         arrivee_coords,
-        distance_mapbox,
+        distance_maas,
         heure,
         meteo
     ) -> Optional[Dict]:
@@ -207,8 +207,8 @@ class AsyncEstimateView(View):
         from django.db.models import Avg, Min, Max
         
         # Tolerance distance ±15%
-        dist_min = distance_mapbox * 0.85
-        dist_max = distance_mapbox * 1.15
+        dist_min = distance_maas * 0.85
+        dist_max = distance_maas * 1.15
         
         # Query candidats
         trajets = Trajet.objects.filter(

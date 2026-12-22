@@ -17,3 +17,5 @@ gates.pub
 
 firebase-service-account.json
 # *-firebase-adminsdk-*.json
+
+.venv/
